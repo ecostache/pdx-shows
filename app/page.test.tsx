@@ -1,17 +1,15 @@
+import { connection } from "next/server";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Home from "./page";
 
-const { feed, connection } = vi.hoisted(() => ({
-  feed: [
+vi.mock("next/server", () => ({ connection: vi.fn() }));
+vi.mock("@/data/events.json", () => ({
+  default: [
     { date: "2026-08-06", venue: "Holocene", title: "Thursday Show" },
     { date: "2026-08-07", venue: "Holocene", title: "Friday Show" },
   ],
-  connection: vi.fn(async () => {}),
 }));
-
-vi.mock("next/server", () => ({ connection }));
-vi.mock("@/data/events.json", () => ({ default: feed }));
 
 afterEach(() => {
   vi.useRealTimers();
@@ -33,14 +31,9 @@ describe("Home", () => {
     expect(connection).toHaveBeenCalledTimes(2);
   });
 
-  it("renders the empty state when the feed is empty", async () => {
-    const savedFeed = feed.splice(0);
-    try {
-      const html = renderToStaticMarkup(await Home());
-      expect(html).toContain("No shows found");
-      expect(html).toContain("Check back soon for upcoming shows.");
-    } finally {
-      feed.push(...savedFeed);
-    }
+  it("shows the empty state after the last listing expires", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-08-08T07:00:00Z"));
+    expect(renderToStaticMarkup(await Home())).toContain("Check back soon for upcoming shows.");
   });
 });

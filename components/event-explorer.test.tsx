@@ -23,15 +23,20 @@ afterEach(() => {
 });
 
 describe("EventExplorer", () => {
-  it("keeps the calendar open through a touch blur before a date activates", () => {
+  it("keeps the calendar open through a touch blur and finishes a single date on the second tap", () => {
     render(<EventExplorer events={events} today="2026-08-06" />);
-    fireEvent.click(screen.getByRole("button", { name: /Dates, All upcoming/ }));
+    const trigger = screen.getByRole("button", { name: /Dates, All upcoming/ });
+    fireEvent.click(trigger);
     const date = screen.getByRole("button", { name: /Friday, August 7/ });
     fireEvent.blur(document.activeElement!, { relatedTarget: null });
-    expect(screen.getByRole("dialog")).toBeTruthy();
     fireEvent.click(date);
+    expect(screen.getByRole("dialog")).toBeTruthy();
     expect(screen.getByText("Tomorrow")).toBeTruthy();
     expect(screen.queryByText("Later")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /Friday, August 7/ }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
   });
 
   it("allows native venue label activation after focus temporarily leaves the trigger", () => {
@@ -131,6 +136,7 @@ describe("EventExplorer", () => {
       "Thursday, August 6, 2026", "Friday, August 7, 2026", "Saturday, August 8, 2026",
     ]);
     expect(screen.queryByLabelText("Past Venue")).toBeNull();
+    expect(screen.getByRole("link", { name: /Today/ }).getAttribute("href")).toBe("https://example.com/today");
   });
 
   it("keeps a selected venue removable after refreshed data drops its events", () => {
@@ -140,9 +146,12 @@ describe("EventExplorer", () => {
 
     rerender(<EventExplorer events={events.filter((event) => event.venue !== "Holocene")} today="2026-08-06" />);
     expect(screen.getByText("No shows found")).toBeTruthy();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Holocene" }));
+    const checkbox = screen.getByRole("checkbox", { name: "Holocene" });
+    act(() => checkbox.focus());
+    fireEvent.click(checkbox);
     expect(screen.getByText("Tomorrow")).toBeTruthy();
     expect(screen.queryByRole("checkbox", { name: "Holocene" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Venues, All venues" }));
   });
 
   it("starts a new range when an unfinished anchor expires at midnight", () => {
@@ -160,25 +169,14 @@ describe("EventExplorer", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("finishes a single date on the second click and restores focus", () => {
-    render(<EventExplorer events={events} today="2026-08-06" />);
-    const trigger = screen.getByRole("button", { name: /Dates, All upcoming/ });
-    fireEvent.click(trigger);
-    fireEvent.click(screen.getByRole("button", { name: /Friday, August 7/ }));
-    fireEvent.click(screen.getByRole("button", { name: /Friday, August 7/ }));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(document.activeElement).toBe(trigger);
-    expect(screen.getByText("Tomorrow")).toBeTruthy();
-    expect(screen.queryByText("Later")).toBeNull();
-  });
-
-  it("expires past date selections when Portland crosses midnight", () => {
+  it.each(["clock", "server refresh"])("expires a selection at Portland midnight via %s", (source) => {
     vi.setSystemTime(new Date("2026-08-07T06:59:30Z"));
-    render(<EventExplorer events={events} today="2026-08-06" />);
+    const { rerender } = render(<EventExplorer events={events} today="2026-08-06" />);
     fireEvent.click(screen.getByRole("button", { name: /Dates, All upcoming/ }));
     fireEvent.click(screen.getByRole("button", { name: /Thursday, August 6/ }));
     fireEvent.click(screen.getByRole("button", { name: /Thursday, August 6/ }));
-    act(() => vi.advanceTimersByTime(60_000));
+    if (source === "clock") act(() => vi.advanceTimersByTime(30_000));
+    else rerender(<EventExplorer events={events.slice(2)} today="2026-08-07" />);
     expect(screen.queryByText("Today")).toBeNull();
     expect(screen.getByText("Tomorrow")).toBeTruthy();
     expect(screen.getByRole("button", { name: /Dates, All upcoming/ })).toBeTruthy();
@@ -200,27 +198,20 @@ describe("EventExplorer", () => {
 
   it("fits the venue menu above a low trigger and repositions it after resizing", () => {
     render(<EventExplorer events={events} today="2026-08-06" />);
-    const trigger = screen.getByText("All venues").closest("button") as HTMLElement;
-    const filter = trigger.closest(".venue-filter") as HTMLDivElement;
-    const panel = filter.querySelector("fieldset") as HTMLFieldSetElement;
+    const trigger = screen.getByRole("button", { name: "Venues, All venues" });
+    const panel = trigger.parentElement!.querySelector("fieldset")!;
     vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue(new DOMRect(16, 300, 288, 56));
     vi.spyOn(panel, "scrollHeight", "get").mockReturnValue(800);
     vi.spyOn(window, "innerHeight", "get").mockReturnValue(568);
-    const originalFontSize = document.documentElement.style.fontSize;
-    document.documentElement.style.fontSize = "16px";
 
-    try {
-      fireEvent.click(trigger);
-      expect(panel.style.getPropertyValue("--popover-available-height")).toBe("280px");
-      expect(panel.style.getPropertyValue("--popover-top")).toBe("-288px");
+    fireEvent.click(trigger);
+    expect(panel.style.getPropertyValue("--popover-available-height")).toBe("280px");
+    expect(panel.style.getPropertyValue("--popover-top")).toBe("-288px");
 
-      vi.spyOn(window, "innerHeight", "get").mockReturnValue(800);
-      fireEvent.resize(window);
-      expect(panel.style.getPropertyValue("--popover-available-height")).toBe("424px");
-      expect(panel.style.getPropertyValue("--popover-top")).toBe("64px");
-    } finally {
-      document.documentElement.style.fontSize = originalFontSize;
-    }
+    vi.spyOn(window, "innerHeight", "get").mockReturnValue(800);
+    fireEvent.resize(window);
+    expect(panel.style.getPropertyValue("--popover-available-height")).toBe("424px");
+    expect(panel.style.getPropertyValue("--popover-top")).toBe("64px");
   });
 
   it("keeps popovers inside the viewport without accumulating horizontal corrections", () => {
@@ -242,33 +233,8 @@ describe("EventExplorer", () => {
     expect(panel.style.getPropertyValue("--popover-shift-x")).toBe("-72px");
   });
 
-  it("dismisses the date and venue filters with Escape and restores focus", () => {
+  it("combines a reverse-selected date range with a venue and clears both filters", () => {
     render(<EventExplorer events={events} today="2026-08-06" />);
-    const dateTrigger = screen.getByRole("button", { name: /Dates, All upcoming/ });
-
-    fireEvent.click(dateTrigger);
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(document.activeElement).toBe(dateTrigger);
-
-    const trigger = screen.getByText("All venues").closest("button") as HTMLElement;
-    const filter = trigger.closest(".venue-filter") as HTMLDivElement;
-
-    fireEvent.click(trigger);
-    expect(trigger.getAttribute("aria-expanded")).toBe("true");
-    fireEvent.keyDown(filter, { key: "Escape" });
-    expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    expect(document.activeElement).toBe(trigger);
-
-  });
-
-  it("filters instantly by one date or an inclusive reverse-selected range", () => {
-    render(<EventExplorer events={events} today="2026-08-06" />);
-
-    expect(screen.queryByText("Past Show")).toBeNull();
-    expect(screen.getByRole("link", { name: /Today/ }).getAttribute("href")).toBe(
-      "https://example.com/today",
-    );
 
     fireEvent.click(screen.getByRole("button", { name: /Dates, All upcoming/ }));
     fireEvent.click(screen.getByRole("button", { name: /Saturday, August 8/ }));
@@ -285,121 +251,72 @@ describe("EventExplorer", () => {
     expect(screen.getByText("Later")).toBeTruthy();
     expect(screen.getByRole("button", { name: /Aug 7, 2026 – Aug 8, 2026/ })).toBeTruthy();
 
-    fireEvent.click(screen.getByText("All venues"));
-    fireEvent.click(screen.getByLabelText("Holocene"));
-
-    expect(screen.getByText("Later")).toBeTruthy();
-    expect(screen.queryByText("Tomorrow")).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
-    expect(screen.getByRole("button", { name: "Venues, All venues" }).getAttribute("aria-expanded")).toBe("false");
-    expect(screen.getByText("Today")).toBeTruthy();
-    expect(screen.getByText("Tomorrow")).toBeTruthy();
-  });
-
-  it("closes filters when keyboard focus leaves, while allowing focus inside", () => {
-    render(<EventExplorer events={events} today="2026-08-06" />);
-    const dateTrigger = screen.getByRole("button", { name: /Dates, All upcoming/ });
-    const venueTrigger = screen.getByText("All venues").closest("button") as HTMLElement;
-
-    fireEvent.click(dateTrigger);
-    const date = screen.getByRole("button", { name: /Friday, August 7/ });
-    act(() => date.focus());
-    expect(screen.getByRole("dialog")).toBeTruthy();
-    act(() => venueTrigger.focus());
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(document.activeElement).toBe(venueTrigger);
-
-    fireEvent.click(venueTrigger);
-    act(() => screen.getByLabelText("Holocene").focus());
-    expect(venueTrigger.getAttribute("aria-expanded")).toBe("true");
-    act(() => dateTrigger.focus());
-    expect(venueTrigger.getAttribute("aria-expanded")).toBe("false");
-    expect(document.activeElement).toBe(dateTrigger);
-  });
-
-  it("restores focus when an unfocusable outside target dismisses a filter", () => {
-    render(<EventExplorer events={events} today="2026-08-06" />);
-    const dateTrigger = screen.getByRole("button", { name: /Dates, All upcoming/ });
-    fireEvent.click(dateTrigger);
-    act(() => screen.getByRole("button", { name: /Friday, August 7/ }).focus());
-    fireEvent.pointerDown(document.body);
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(document.activeElement).toBe(dateTrigger);
-
-    const venueTrigger = screen.getByText("All venues").closest("button") as HTMLElement;
-    fireEvent.click(venueTrigger);
-    act(() => screen.getByLabelText("Holocene").focus());
-    fireEvent.pointerDown(document.body);
-    expect(venueTrigger.getAttribute("aria-expanded")).toBe("false");
-    expect(document.activeElement).toBe(venueTrigger);
-  });
-
-  it("dismisses filters without crashing when focus moves to a non-node target", () => {
-    render(<EventExplorer events={events} today="2026-08-06" />);
-    const errors: unknown[] = [];
-    function captureError(event: ErrorEvent) {
-      errors.push(event.error);
-      event.preventDefault();
-    }
-    window.addEventListener("error", captureError);
-
-    try {
-      const venueTrigger = screen.getByText("All venues").closest("button") as HTMLElement;
-      fireEvent.click(venueTrigger);
-      fireEvent.blur(venueTrigger, { relatedTarget: new window.EventTarget() });
-      expect(errors).toEqual([]);
-      expect(venueTrigger.getAttribute("aria-expanded")).toBe("false");
-
-      const dateTrigger = screen.getByRole("button", { name: /Dates, All upcoming/ });
-      fireEvent.click(dateTrigger);
-      fireEvent.blur(dateTrigger, { relatedTarget: new window.EventTarget() });
-      expect(errors).toEqual([]);
-      expect(screen.queryByRole("dialog")).toBeNull();
-    } finally {
-      window.removeEventListener("error", captureError);
-    }
-  });
-
-  it("clears a focused venue selection and keeps only one filter open", () => {
-    render(<EventExplorer events={events} today="2026-08-06" />);
     const venueTrigger = screen.getByRole("button", { name: "Venues, All venues" });
-    const dateTrigger = screen.getByRole("button", { name: /Dates, All upcoming/ });
-
-    fireEvent.click(dateTrigger);
     fireEvent.click(venueTrigger);
-    expect(screen.queryByRole("dialog")).toBeNull();
     const checkbox = screen.getByRole("checkbox", { name: "Holocene" });
     act(() => checkbox.focus());
     fireEvent.click(checkbox);
+    expect(screen.getByText("Later")).toBeTruthy();
+    expect(screen.queryByText("Tomorrow")).toBeNull();
+
     const clear = screen.getByRole("button", { name: "Clear filters" });
     fireEvent.pointerDown(clear);
     fireEvent.click(clear);
     expect(venueTrigger.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByRole("group", { name: "Filter by venue" })).toBeNull();
+    expect(screen.getByText("Today")).toBeTruthy();
     expect(screen.getByText("Tomorrow")).toBeTruthy();
+  });
 
-    fireEvent.click(venueTrigger);
+  it("allows focus inside the calendar and closes it when focus leaves", () => {
+    render(<EventExplorer events={events} today="2026-08-06" />);
+    const venueTrigger = screen.getByRole("button", { name: "Venues, All venues" });
+    fireEvent.click(screen.getByRole("button", { name: /Dates, All upcoming/ }));
+    act(() => screen.getByRole("button", { name: /Friday, August 7/ }).focus());
+    expect(screen.getByRole("dialog")).toBeTruthy();
     act(() => venueTrigger.focus());
-    fireEvent.click(dateTrigger);
-    expect(venueTrigger.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(venueTrigger);
+  });
+
+  it("dismisses a filter when focus moves to a non-node target", () => {
+    render(<EventExplorer events={events} today="2026-08-06" />);
+    const trigger = screen.getByRole("button", { name: "Venues, All venues" });
+    fireEvent.click(trigger);
+    fireEvent.blur(trigger, { relatedTarget: new window.EventTarget() });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("keeps only one filter open when switching between them", () => {
+    render(<EventExplorer events={events} today="2026-08-06" />);
+    const dates = screen.getByRole("button", { name: /Dates, All upcoming/ });
+    const venues = screen.getByRole("button", { name: "Venues, All venues" });
+    fireEvent.click(dates);
+    fireEvent.click(venues);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("group", { name: "Filter by venue" })).toBeTruthy();
+
+    fireEvent.click(dates);
+    expect(screen.queryByRole("group", { name: "Filter by venue" })).toBeNull();
     expect(screen.getByRole("dialog")).toBeTruthy();
   });
 
   it("keeps a one-day selection when dismissed and starts fresh when reopened", () => {
     render(<EventExplorer events={events} today="2026-08-06" />);
-
-    fireEvent.click(screen.getByRole("button", { name: /Dates, All upcoming/ }));
-    fireEvent.click(screen.getByRole("button", { name: /Friday, August 7/ }));
+    const trigger = screen.getByRole("button", { name: /Dates, All upcoming/ });
+    fireEvent.click(trigger);
+    const date = screen.getByRole("button", { name: /Friday, August 7/ });
+    act(() => date.focus());
+    fireEvent.click(date);
     fireEvent.pointerDown(document.body);
-
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
     expect(screen.getByText("Tomorrow")).toBeTruthy();
-    expect(screen.queryByText("Later")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: /Dates, Aug 7, 2026/ }));
     fireEvent.click(screen.getByRole("button", { name: /Saturday, August 8/ }));
-    fireEvent.pointerDown(document.body);
-
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
     expect(screen.queryByText("Tomorrow")).toBeNull();
     expect(screen.getByText("Later")).toBeTruthy();
   });

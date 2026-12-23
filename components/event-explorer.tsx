@@ -34,7 +34,8 @@ function formatDateSelection(selection?: DateSelection): string {
 export function EventExplorer({ events, today }: EventExplorerProps) {
   const filtersRef = useRef<HTMLDivElement>(null);
   const id = useId();
-  const [currentDate, setCurrentDate] = useState(today);
+  const [browserDate, setBrowserDate] = useState(today);
+  const currentDate = browserDate > today ? browserDate : today;
   const [openFilter, setOpenFilter] = useState<"date" | "venue" | null>(null);
   const datePickerOpen = openFilter === "date";
   const venuePickerOpen = openFilter === "venue";
@@ -68,30 +69,35 @@ export function EventExplorer({ events, today }: EventExplorerProps) {
   useEffect(() => {
     function refreshCurrentDate() {
       const nextDate = portlandDate();
-      setCurrentDate((date) => (nextDate > date ? nextDate : date));
+      setBrowserDate((date) => (nextDate > date ? nextDate : date));
     }
 
-    const initialTimer = window.setTimeout(refreshCurrentDate, 0);
-    const interval = window.setInterval(refreshCurrentDate, 60_000);
+    function tick() {
+      refreshCurrentDate();
+      timer = window.setTimeout(tick, 60_000 - Date.now() % 60_000);
+    }
+    let timer = window.setTimeout(tick, 0);
     function refreshVisibleDate() {
       if (document.visibilityState === "visible") refreshCurrentDate();
     }
     document.addEventListener("visibilitychange", refreshVisibleDate);
     return () => {
-      window.clearTimeout(initialTimer);
-      window.clearInterval(interval);
+      window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", refreshVisibleDate);
     };
   }, []);
 
-  const venues = useMemo(
-    () => [...new Set(
+  const upcomingVenues = useMemo(
+    () => new Set(
       events
         .filter((event) => event.date >= currentDate)
-        .map((event) => event.venue)
-        .concat([...selectedVenues]),
-    )].sort((a, b) => a.localeCompare(b)),
-    [currentDate, events, selectedVenues],
+        .map((event) => event.venue),
+    ),
+    [currentDate, events],
+  );
+  const venues = useMemo(
+    () => [...new Set([...upcomingVenues, ...selectedVenues])].sort((a, b) => a.localeCompare(b, "en-US")),
+    [upcomingVenues, selectedVenues],
   );
   const visibleEvents = useMemo(
     () => filterEvents(events, selectedVenues, currentDate, selectedDates),
@@ -109,6 +115,7 @@ export function EventExplorer({ events, today }: EventExplorerProps) {
   );
 
   function toggleVenue(venue: string) {
+    if (!upcomingVenues.has(venue)) venueTriggerRef.current?.focus({ preventScroll: true });
     setSelectedVenues((current) => {
       const next = new Set(current);
       if (next.has(venue)) next.delete(venue);
@@ -148,7 +155,7 @@ export function EventExplorer({ events, today }: EventExplorerProps) {
             type="button"
             aria-haspopup="dialog"
             aria-expanded={datePickerOpen}
-            aria-controls={`${id}-date-picker`}
+            aria-controls={datePickerOpen ? `${id}-date-picker` : undefined}
             aria-label={`Dates, ${formatDateSelection(selectedDates)}`}
             onClick={() => toggleFilter("date")}
           >
